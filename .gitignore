@@ -8,3 +8,10 @@
 # 抖音逆向样本与提取产物，不推送远端仓库
 抖音_40.6.0_Plus@巨魔商店.ipa
 抖音_40.6.0_Plus@巨魔商店_plugins/
+
+# 抓取产物不推送远端仓库
+sss-harvest/out/
+sss-harvest/out-test*/
+**/__pycache__/
+
+.tmp-baidu-proxy/
