@@ -640,3 +640,25 @@
 - **Git 提交**：待提交
 
 ---
+
+## [2026-12-05 12:16] 百度直连按 HTTPS 代理类型接入与 IXP 中转验证
+
+- **需求/问题描述**：
+  > 找一个 cloudnproxy.baidu.com 的上海代理节点，使用 https 代理协议（`https, 110.242.68.66, 443, sni=cloudnproxy.baidu.com, skip-cert-verify=true, headers="User-Agent:...baiduboxapp..."`），把落地节点用 `underlying-proxy` 挂到它上面；不要 CN-Exit，直接放进 International 组；不要动 aTrust 节点。
+
+- **实际实现的功能与改动**：
+  - [Surge 节点]：`261204.conf` 新增 `🇨🇳 百度中转 = https, 110.242.68.66, 443, sni=cloudnproxy.baidu.com, skip-cert-verify=true, headers="User-Agent:baiduboxapp/13.45.0.10"`
+  - [IXP 中转节点]：新增 `🇯🇵 JP-GreenCloud-IXP-CN`，参数与原 `🇯🇵 JP-GreenCloud-IXP` 一致，附加 `underlying-proxy=🇨🇳 百度中转`
+  - [策略组]：`International` 组首位加入上述两个节点
+  - [语法限制]：Surge 的 `headers` 值不允许包含圆括号，完整 iPhone UA 会让配置在第 93 行判定无效；缩短为 `baiduboxapp/13.45.0.10` 后通过校验
+  - [测试/验证]：
+    - `surge-cli test-policy '🇨🇳 百度中转'` → Failed；`'🇯🇵 JP-GreenCloud-IXP-CN'` → Failed；`'🇯🇵 JP-GreenCloud-IXP'` → RTT 51 ms 正常
+    - Surge 日志：`Connection setup failed with error: Connection timeout, to 110.242.68.66:443 via DIRECT`
+    - 经 aTrust 国内出口（8.153.148.178）复测：110.242.68.66 TLS 握手抛 `SSLEOFError`；110.242.70.68 与 36.155.169.188 抛 `WRONG_VERSION_NUMBER`（明文 Squid）
+    - 隧道内 CONNECT 目标矩阵 10 个目标（含 www.qq.com:443/80、www.baidu.com:443/80、8.8.8.8:53）在国内外源下全部 `403 Forbidden`，UA、Proxy-Connection、X-Forwarded-For、Host 变体均无变化
+    - 明文 GET 绝对 URI 仍可用，说明该服务只做 HTTP 转发，不提供隧道
+
+- **涉及文件**：
+  - `~/Library/Application Support/Surge/Profiles/261204.conf`（仓库外，未纳入版本控制）
+
+- **Git 提交**：见本次 `docs:` 提交
