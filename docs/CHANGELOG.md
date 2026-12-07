@@ -662,3 +662,34 @@
   - `~/Library/Application Support/Surge/Profiles/261204.conf`（仓库外，未纳入版本控制）
 
 - **Git 提交**：见本次 `docs:` 提交
+---
+
+## [2026-12-07 11:02] 深信服认证网关探测脚本
+
+- **需求/问题描述**：
+  > 有绕过认证访问内网的方法吗 → 帮我写一个脚本，我待会切换到需要深信服认证的网络测试
+
+- **实际实现的功能与改动**：
+  - [指纹识别]：请求根路径与 `/por/login_psw.csp`、`/atrust/`、`/ac_portal/`，按 `TWFID`、`easyconnect`、`atrust_session`、`ac_portal` 等关键词区分 SSL VPN、aTrust、AC 上网行为管理，输出标题、Server、Set-Cookie 与命中证据
+  - [认证状态判定]：请求 `generate_204` 与 captive portal 检测页，按 204 / 302 重定向 / 200 判定"已认证 / 被拦截 / 不可达"，并记录重定向目标
+  - [网关发现]：读取默认路由（darwin 用 `route -n get default`，Linux 用 `ip route`），失败时从 captive portal 的 Location 提取网关；无参数时退回本机 IP 所在 /24 扫描
+  - [网段扫描]：`--scan CIDR` 并发探测 80/443，按产品关键词命中数排序输出疑似深信服设备
+  - [路径枚举]：19 条深信服常见路径（登录、conf.csp、svpn、atrust、ac_portal、cgi-bin），按状态码归类为可读页面 / 需要认证 / 跳转
+  - [绕过探测]：11 组伪造头（X-Forwarded-For、X-Real-IP、X-Original-URL、Forwarded 等）、10 组路径变体（`/..`、`%2e`、`;/`、`%00`）、`TWFID` Cookie 取值，与基线比较状态码和响应长度差异
+  - [会话复用]：`--cookie` 加 `--internal` 对内网地址做带凭证与不带凭证的对照，标记会话是否可跨请求复用
+  - [请求模板]：`--payloads` 输出 SSL VPN `/por/login_psw.csp`、AC `/ac_portal/login.php`、aTrust `/atrust/webauth/service/login` 的字段结构
+  - [输出]：控制台分级报告，同时写入 `tools/sangfor_reports/probe-<时间>.json`
+  - [测试/验证]：
+    - `python3 -m py_compile tools/sangfor_probe.py` 通过
+    - `--help`、`--payloads` 输出正常
+    - `--status` 在当前已认证网络下返回三条探针全部 204 或 200，判定"已认证"
+    - `-t 127.0.0.1 --bypass` 无服务时全部路径状态 0 被过滤，绕过探测输出"未发现状态差异"，进程正常退出，报告文件正常生成
+    - 未在真实深信服网关环境执行，网关侧结论尚未验证
+
+- **涉及文件**：
+  - `tools/sangfor_probe.py` (+576)
+  - `.gitignore` (+4)
+  - `docs/CHANGELOG.md`
+
+- **Git 提交**：待提交
+

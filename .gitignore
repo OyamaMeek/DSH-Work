@@ -15,3 +15,7 @@ sss-harvest/out-test*/
 **/__pycache__/
 
 .tmp-baidu-proxy/
+
+# 深信服探测报告与缓存
+tools/sangfor_reports/
+
