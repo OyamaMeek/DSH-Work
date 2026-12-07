@@ -487,7 +487,9 @@ def main(argv=None) -> int:
     parser.add_argument("--out", default="", help="报告输出目录")
     parser.add_argument("--no-color", action="store_true")
     parser.add_argument("--json", action="store_true", help="仅输出 JSON")
-    args = parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:
+        print(warn("忽略无法识别的参数（多为复制命令时带上的注释）: " + " ".join(unknown)))
 
     Color.enabled = not args.no_color and sys.stdout.isatty()
 

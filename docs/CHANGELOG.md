@@ -693,3 +693,21 @@
 
 - **Git 提交**：`0d15897 feat(tools): 新增深信服认证网关探测脚本`
 
+---
+
+## [2026-12-07 11:05] 探测脚本容错带注释的命令行
+
+- **需求/问题描述**：
+  > 粘贴四行带 `#` 注释的命令后，四次执行全部报 `unrecognized arguments: # 找网关 + 指纹 + 路径枚举`
+
+- **实际实现的功能与改动**：
+  - [参数解析]：`parse_args` 改为 `parse_known_args`，无法识别的参数按警告打印后忽略，不再让 argparse 直接退出
+  - [原因]：zsh 未开启 `interactive_comments` 时 `#` 及其后文字作为独立参数传入脚本
+
+- **涉及文件**：
+  - `tools/sangfor_probe.py` (+4 / -1)
+  - `docs/CHANGELOG.md`
+
+- **Git 提交**：待提交
+
+
