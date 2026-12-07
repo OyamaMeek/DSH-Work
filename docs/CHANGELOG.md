@@ -730,7 +730,33 @@
   - `tools/sangfor_probe.py` (+110 / -18)
   - `docs/CHANGELOG.md`
 
+- **Git 提交**：`d4f6dcd feat(tools): 跟随重定向探测 AC Portal 接口`
+---
+
+## [2026-12-07 11:17] 抢占认证前放行窗口的脚本
+
+- **需求/问题描述**：
+  > 刚连上网络时有几秒钟可以访问公网，需要利用这段窗口
+
+- **实际实现的功能与改动**：
+  - [链路监听]：每 0.3 秒读取默认路由接口与 IPv4，状态变化时触发一次动作；接口无地址时退回本机主 IP
+  - [窗口测量]：`--probe host:port` 持续探测目标，记录首次连通到被拦截的时长
+  - [并发抢占]：`--target host:port1,port2 --count N` 在每个端口并发建立 N 条 TCP 连接，统计成功条数
+  - [触发执行]：`--on-window` 在窗口触发瞬间执行给定命令，用于立即拉起 SSH 动态转发
+  - [记录]：每次触发写入 JSON，含接口、IP、窗口时长、成功连接数与命令 PID
+  - [Portal 补充]：`sangfor_probe.py` 的接口枚举新增 Location 字段，便于看清 `/ac_portal/*` 的 302 跳转目标
+  - [测试/验证]：
+    - `py_compile` 通过
+    - `--once --target 1.1.1.1:443,53 --count 2` 输出 `443:2条, 53:2条`
+    - `--once --probe 1.1.1.1:443 --window 3` 输出连通 3.26 秒
+
+- **涉及文件**：
+  - `tools/net_window_grab.py` (+196)
+  - `tools/sangfor_probe.py` (+3 / -2)
+  - `docs/CHANGELOG.md`
+
 - **Git 提交**：待提交
+
 
 
 

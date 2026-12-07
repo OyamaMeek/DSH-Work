@@ -446,6 +446,7 @@ def portal_probe(host: str, timeout: float) -> dict:
                 "path": path,
                 "status": r.status,
                 "len": len(r.body),
+                "location": r.headers.get("location", ""),
                 "head": re.sub(r"\s+", " ", r.text)[:160],
             })
 
@@ -559,7 +560,8 @@ def print_report(result: dict) -> None:
         if portal.get("endpoints"):
             print("  接口      :")
             for row in portal["endpoints"]:
-                print(f"    {row['status']:>3}  {row['len']:>6}  {row['path']}")
+                tail = f"  -> {row['location']}" if row.get("location") else ""
+                print(f"    {row['status']:>3}  {row['len']:>6}  {row['path']}{tail}")
         if portal.get("empty_login"):
             print("  登录接口  :")
             for row in portal["empty_login"]:
