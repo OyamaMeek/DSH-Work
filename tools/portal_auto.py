@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""一条命令完成重连与窗口抢占。
+"""常驻监听链路，目标网段出现地址的瞬间拉起隧道。
 
-先生成脚本再启动流程：关闭无线、重新打开、等 IP 出现、立刻拉起 SSH 动态转发、
-再通过 SOCKS 验证隧道是否真的可用。
-
-必须在本地终端执行，不能在 SSH 会话里执行，因为关闭无线会断开当前连接。
+适用于自己手动切换网络的情形：脚本不碰无线开关，只监视接口地址变化，
+地址落入指定网段后立刻建立 SSH 动态转发并验证。
 
 用法:
-  python3 portal_auto.py --vps 1.2.3.4 --user root
-  python3 portal_auto.py --vps 1.2.3.4 --user root --cycle
+  python3 portal_auto.py --vps 1.2.3.4 --user root --only-cidr 10.143.0.0/16
+  python3 portal_auto.py --vps 1.2.3.4 --user root --only-cidr 10.143.0.0/16 --daemon
 """
 from __future__ import annotations
 
 import argparse
+import ipaddress
+import os
 import re
 import socket
 import struct
@@ -50,22 +50,14 @@ def current_ssid(iface: str) -> str:
     return m.group(1).strip() if m else ""
 
 
-def cycle_wifi(iface: str) -> None:
-    for state in ("off", "on"):
-        subprocess.run(["networksetup", "-setairportpower", iface, state],
-                       capture_output=True, text=True)
-        if state == "off":
-            time.sleep(2)
-
-
-def wait_ip(iface: str, limit: float) -> str:
-    start = time.time()
-    while time.time() - start < limit:
-        ip = iface_ip(iface)
-        if ip:
-            return ip
-        time.sleep(0.15)
-    return ""
+def allowed(ip: str, nets: list) -> bool:
+    if not nets:
+        return True
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(addr in net for net in nets)
 
 
 def socks_check(port: int, target: str, timeout: float = 8.0) -> bool:
@@ -89,7 +81,20 @@ def socks_check(port: int, target: str, timeout: float = 8.0) -> bool:
         sock.close()
 
 
-def start_tunnel(args) -> subprocess.Popen:
+def trigger(args, ip: str):
+    print(f"[{stamp()}] 命中网段，地址 {ip}")
+    if args.probe:
+        host, _, port_text = args.probe.rpartition(":")
+        try:
+            sock = socket.create_connection((host, int(port_text)), timeout=1.5)
+            sock.close()
+            print(f"  窗口探测 {args.probe}: 通")
+        except Exception:
+            print(f"  窗口探测 {args.probe}: 不通")
+
+    if args.no_tunnel:
+        return None
+
     cmd = [
         "ssh", "-N", "-D", str(args.socks),
         "-p", str(args.ssh_port),
@@ -100,75 +105,98 @@ def start_tunnel(args) -> subprocess.Popen:
         "-o", "ConnectTimeout=4",
         f"{args.user}@{args.vps}",
     ]
-    print(f"  拉起隧道: {' '.join(cmd)}")
-    return subprocess.Popen(cmd)
+    print(f"  拉起隧道: ssh -N -D {args.socks} {args.user}@{args.vps}")
+    proc = subprocess.Popen(cmd)
+    time.sleep(2.5)
+    if proc.poll() is not None:
+        print("  隧道进程已退出，检查服务器地址与密钥")
+        return None
+    if socks_check(args.socks, "1.1.1.1:443"):
+        print(f"  隧道可用: socks5://127.0.0.1:{args.socks}")
+    else:
+        print("  SOCKS 验证失败，连接可能未保住")
+    return proc
+
+
+def daemonize(log_path: str, pid_path: str) -> None:
+    pid = os.fork()
+    if pid > 0:
+        print(f"后台运行，PID {pid}")
+        print(f"日志 {log_path}")
+        print(f"停止: kill $(cat {pid_path})")
+        os._exit(0)
+    os.setsid()
+    os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    os.dup2(fd, sys.stdout.fileno())
+    os.dup2(fd, sys.stderr.fileno())
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, sys.stdin.fileno())
+    with open(pid_path, "w", encoding="utf-8") as fh:
+        fh.write(str(os.getpid()))
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="重连并抢占 Portal 认证前的放行窗口")
+    parser = argparse.ArgumentParser(description="监听链路并在目标网段出现时拉起隧道")
     parser.add_argument("--vps", required=True, help="服务器 IP，直连避免 DNS 等待")
     parser.add_argument("--user", default="root")
     parser.add_argument("--ssh-port", type=int, default=22)
     parser.add_argument("--socks", type=int, default=1080)
     parser.add_argument("--iface", default="", help="无线接口，默认自动识别")
-    parser.add_argument("--cycle", action="store_true", help="脚本自己关闭再打开无线")
-    parser.add_argument("--wait", type=float, default=30.0, help="等待无线回来的上限秒数")
-    parser.add_argument("--probe", default="", help="额外测量窗口的 host:port")
-    parser.add_argument("--no-tunnel", action="store_true", help="只测量窗口，不起隧道")
+    parser.add_argument("--only-cidr", default="", help="仅在这些网段触发，逗号分隔")
+    parser.add_argument("--interval", type=float, default=0.3, help="地址轮询间隔")
+    parser.add_argument("--daemon", action="store_true", help="转到后台运行")
+    parser.add_argument("--log", default="tools/sangfor_reports/portal.log")
+    parser.add_argument("--pid", default="tools/sangfor_reports/portal.pid")
+    parser.add_argument("--probe", default="", help="触发时额外探测的 host:port")
+    parser.add_argument("--no-tunnel", action="store_true", help="只报告触发，不建隧道")
     args = parser.parse_args(argv)
 
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except AttributeError:
+        pass
+
+    nets = []
+    for part in args.only_cidr.split(","):
+        part = part.strip()
+        if part:
+            nets.append(ipaddress.ip_network(part, strict=False))
+
+    if args.daemon:
+        daemonize(args.log, args.pid)
+
     iface = args.iface or wifi_iface()
-    print(f"[{stamp()}] 无线接口 {iface}，当前网络 {current_ssid(iface) or '(未关联)'}")
+    scope = ", ".join(str(n) for n in nets) or "任意地址"
+    print(f"[{stamp()}] 监听 {iface}，触发条件 {scope}")
+    print(f"[{stamp()}] 当前 {current_ssid(iface) or '(未关联)'} {iface_ip(iface) or '(无地址)'}")
 
-    if args.cycle:
-        print(f"[{stamp()}] 关闭无线，2 秒后重新打开")
-        cycle_wifi(iface)
-        print(f"[{stamp()}] 等待关联与获取地址")
-
-    start = time.time()
-    ip = wait_ip(iface, args.wait)
-    if not ip:
-        print("  等待超时，未拿到地址")
-        return 1
-    cost = time.time() - start
-    print(f"[{stamp()}] 地址就绪 {ip}，耗时 {cost:.2f}s")
-
-    if args.probe:
-        host, _, port_text = args.probe.rpartition(":")
-        ok = False
-        try:
-            sock = socket.create_connection((host, int(port_text)), timeout=1.5)
-            ok = True
-            sock.close()
-        except Exception:
-            ok = False
-        print(f"  窗口探测 {args.probe}: {'通' if ok else '不通'}")
-
-    if args.no_tunnel:
-        return 0
-
-    tunnel = start_tunnel(args)
-    time.sleep(2.5)
-
-    if tunnel.poll() is not None:
-        print("  隧道进程已退出，检查服务器地址与密钥")
-        return 1
-
-    if socks_check(args.socks, f"1.1.1.1:443"):
-        print(f"  隧道可用: socks5://127.0.0.1:{args.socks}")
-        print(f"  测试: curl --socks5-hostname 127.0.0.1:{args.socks} https://ipinfo.io/ip")
-        print("  保持心跳中，按 Ctrl+C 结束")
-        try:
-            while tunnel.poll() is None:
-                time.sleep(1)
-        except KeyboardInterrupt:
+    last_ip = ""
+    tunnel = None
+    try:
+        while True:
+            ip = iface_ip(iface)
+            if ip != last_ip:
+                if ip:
+                    ssid = current_ssid(iface)
+                    print(f"[{stamp()}] 地址 {ip}  网络 {ssid or '(未知)'}")
+                else:
+                    print(f"[{stamp()}] 地址消失")
+            if ip and ip != last_ip and allowed(ip, nets):
+                if tunnel and tunnel.poll() is None:
+                    print(f"  隧道仍在运行，跳过")
+                else:
+                    tunnel = trigger(args, ip)
+            last_ip = ip
+            if tunnel and tunnel.poll() is not None:
+                print(f"[{stamp()}] 隧道已退出")
+                tunnel = None
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print(f"\n[{stamp()}] 收到中断")
+        if tunnel and tunnel.poll() is None:
             tunnel.terminate()
-        print(f"\n[{stamp()}] 已结束")
-        return 0
-
-    print("  SOCKS 验证失败，认证可能已生效，连接未保住")
-    tunnel.terminate()
-    return 1
+    return 0
 
 
 if __name__ == "__main__":
