@@ -708,6 +708,29 @@
   - `tools/sangfor_probe.py` (+4 / -1)
   - `docs/CHANGELOG.md`
 
+- **Git 提交**：`497c4e1 fix(tools): 忽略命令行里被误传的注释参数`
+---
+
+## [2026-12-07 11:09] 探测脚本支持 AC Portal
+
+- **需求/问题描述**：
+  > 实际网络里 `--auto` 探测到网关后全部 302 到 `http://10.8.8.8/index_5.html?wlanuserip=...&wlanacname=AC`，指纹未命中，需要把探测目标指向 Portal
+
+- **实际实现的功能与改动**：
+  - [跟随重定向]：根路径 302 且目标主机与网关不同时，自动识别为认证 Portal 并追加探测
+  - [`--portal`]：可显式指定 Portal 主机，省略主机时从重定向提取；单独使用时不再要求 `-t`
+  - [落地页解析]：抓取 Portal 页面，解析 title、表单 action/method/字段、外链脚本
+  - [接口枚举]：探测 `/ac_portal/login.php`、`/ac_portal/`、`/captiveportal/`、`/php/portal.php`、`/portal/`
+  - [登录接口行为]：对 `/ac_portal/login.php` 发空凭证、缺 `auth_tag`、伪造 `ipv4` 三种请求，记录状态与返回片段，用于判断参数校验强度
+  - [测试/验证]：
+    - `py_compile` 通过
+    - `--portal 127.0.0.1 --timeout 1` 在无服务时落地页状态 0、接口列表为空，进程正常退出并写出报告
+
+- **涉及文件**：
+  - `tools/sangfor_probe.py` (+110 / -18)
+  - `docs/CHANGELOG.md`
+
 - **Git 提交**：待提交
+
 
 

@@ -381,6 +381,97 @@ def replay_cookie(base: str, cookie: str, targets: list, timeout: float) -> list
     return rows
 
 
+def extract_host(url: str) -> str:
+    return urllib.parse.urlparse(url).hostname or ""
+
+
+def parse_forms(html: str) -> list:
+    forms = []
+    for block in re.split(r"</form>", html, flags=re.I)[:-1]:
+        m = re.search(r"<form[^>]*>", block, re.I)
+        if not m:
+            continue
+        tag = m.group(0)
+        action = re.search(r'action\s*=\s*["\']([^"\']*)', tag, re.I)
+        method = re.search(r'method\s*=\s*["\']([^"\']*)', tag, re.I)
+        fields = []
+        for inp in re.finditer(r"<input[^>]*>", block, re.I):
+            name = re.search(r'name\s*=\s*["\']([^"\']*)', inp.group(0), re.I)
+            value = re.search(r'value\s*=\s*["\']([^"\']*)', inp.group(0), re.I)
+            if name:
+                fields.append({"name": name.group(1), "value": value.group(1) if value else ""})
+        forms.append({
+            "action": action.group(1) if action else "",
+            "method": (method.group(1) if method else "GET").upper(),
+            "fields": fields,
+        })
+    return forms
+
+
+def portal_probe(host: str, timeout: float) -> dict:
+    local_ip = local_ipv4()
+    out = {
+        "host": host,
+        "local_ip": local_ip,
+        "landing": {},
+        "forms": [],
+        "scripts": [],
+        "endpoints": [],
+        "empty_login": [],
+    }
+
+    root = request(f"http://{host}/", timeout=timeout)
+    location = root.headers.get("location", "")
+    landing = location or f"http://{host}/"
+    page = request(landing, timeout=timeout)
+    title = ""
+    m = re.search(r"<title[^>]*>(.*?)</title>", page.text, re.I | re.S)
+    if m:
+        title = re.sub(r"\s+", " ", m.group(1)).strip()[:120]
+    out["landing"] = {
+        "url": landing,
+        "status": page.status,
+        "len": len(page.body),
+        "title": title,
+        "server": page.server,
+    }
+    out["forms"] = parse_forms(page.text)
+    out["scripts"] = re.findall(r'<script[^>]+src\s*=\s*["\']([^"\']+)', page.text, re.I)[:20]
+
+    for path in ("/ac_portal/login.php", "/ac_portal/", "/ac_portal/login",
+                 "/captiveportal/", "/php/portal.php", "/portal/"):
+        r = request(f"http://{host}{path}", timeout=timeout)
+        if r.status and r.status != 404:
+            out["endpoints"].append({
+                "path": path,
+                "status": r.status,
+                "len": len(r.body),
+                "head": re.sub(r"\s+", " ", r.text)[:160],
+            })
+
+    form_headers = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "X-Requested-With": "XMLHttpRequest"}
+    cases = [
+        ("空凭证", {"opr": "pwdLogin", "userName": "", "pwd": "", "auth_tag": "",
+                    "ipv4": local_ip, "ipv6": "", "isRsa": "0", "captcha": ""}),
+        ("缺 auth_tag", {"opr": "pwdLogin", "userName": "probe", "pwd": "probe",
+                         "ipv4": local_ip, "ipv6": "", "isRsa": "0"}),
+        ("伪造 ipv4", {"opr": "pwdLogin", "userName": "probe", "pwd": "probe",
+                       "auth_tag": "", "ipv4": "10.0.0.1", "ipv6": "", "isRsa": "0"}),
+    ]
+    for label, payload in cases:
+        body = urllib.parse.urlencode(payload).encode()
+        r = request(f"http://{host}/ac_portal/login.php", method="POST", data=body,
+                    headers=form_headers, timeout=timeout)
+        out["empty_login"].append({
+            "case": label,
+            "status": r.status,
+            "len": len(r.body),
+            "head": re.sub(r"\s+", " ", r.text)[:300],
+        })
+    return out
+
+
 def scan_cidr(cidr: str, workers: int, timeout: float) -> list:
     try:
         net = ipaddress.ip_network(cidr, strict=False)
@@ -453,6 +544,27 @@ def print_report(result: dict) -> None:
             if item.get("head"):
                 print(f"      {dim(item['head'][:120])}")
 
+    portal = result.get("portal")
+    if portal:
+        print(head("\n== AC Portal =="))
+        land = portal.get("landing", {})
+        print(f"  落地页    : {land.get('url', '')}  {land.get('status', '')}  {land.get('title', '')}")
+        print(f"  本机 IP   : {portal.get('local_ip', '')}")
+        if portal.get("forms"):
+            for form in portal["forms"]:
+                names = ", ".join(f["name"] for f in form["fields"]) or "(无字段)"
+                print(f"  表单      : {form['method']} {form['action']}  字段 {names}")
+        if portal.get("scripts"):
+            print(f"  脚本      : {', '.join(portal['scripts'][:5])}")
+        if portal.get("endpoints"):
+            print("  接口      :")
+            for row in portal["endpoints"]:
+                print(f"    {row['status']:>3}  {row['len']:>6}  {row['path']}")
+        if portal.get("empty_login"):
+            print("  登录接口  :")
+            for row in portal["empty_login"]:
+                print(f"    {row['case']:<12} {row['status']}  {row['head'][:140]}")
+
     replay = result.get("replay", [])
     if replay:
         print(head("\n== 会话复用 =="))
@@ -481,6 +593,7 @@ def main(argv=None) -> int:
     parser.add_argument("--anchor", default="/por/conf.csp", help="绕过探测的基准路径")
     parser.add_argument("--cookie", default="", help="已有会话 Cookie，用于复用测试")
     parser.add_argument("--internal", default="", help="逗号分隔的内网验证地址")
+    parser.add_argument("--portal", nargs="?", const="auto", default="", help="探测 AC Portal，省略主机时从重定向自动识别")
     parser.add_argument("--payloads", action="store_true", help="打印认证接口请求模板")
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--timeout", type=float, default=6.0)
@@ -536,21 +649,40 @@ def main(argv=None) -> int:
                 args.target = found[0]["ip"]
                 print(head(f"发现设备: {args.target}"))
 
-    if not args.target:
-        print(warn("未指定目标。用 -t GW 或 --auto 或 --scan CIDR"))
+    if not args.target and args.portal == "auto":
+        args.auto = True
+        args.target = discover_gateway()
+        if args.target:
+            print(head(f"发现默认网关: {args.target}"))
+
+    if not args.target and not args.portal:
+        print(warn("未指定目标。用 -t GW 或 --auto 或 --scan CIDR 或 --portal HOST"))
         parser.print_help()
         return 2
 
-    base = normalize_base(args.target)
-    print(head(f"探测目标: {base}"))
+    fp = {}
+    base = ""
+    if args.target:
+        base = normalize_base(args.target)
+        print(head(f"探测目标: {base}"))
+        fp = fingerprint(base)
+        result["fingerprint"] = fp
+        rows = classify_paths(probe_paths(base, args.workers, args.timeout))
+        result["paths"] = rows
 
-    fp = fingerprint(base)
-    result["fingerprint"] = fp
-    rows = classify_paths(probe_paths(base, args.workers, args.timeout))
-    result["paths"] = rows
+        if args.bypass:
+            result["bypass"] = bypass_probe(base, args.anchor, args.workers, args.timeout)
 
-    if args.bypass:
-        result["bypass"] = bypass_probe(base, args.anchor, args.workers, args.timeout)
+    portal_target = ""
+    if args.portal:
+        portal_target = args.portal if args.portal != "auto" else extract_host(fp.get("root_location", ""))
+    if not portal_target and fp:
+        host_in_location = extract_host(fp.get("root_location", ""))
+        if host_in_location and host_in_location != extract_host(base):
+            portal_target = host_in_location
+    if portal_target:
+        print(head(f"\n发现认证 Portal: {portal_target}"))
+        result["portal"] = portal_probe(portal_target, args.timeout)
 
     if args.cookie:
         targets = [t.strip() for t in args.internal.split(",") if t.strip()]
