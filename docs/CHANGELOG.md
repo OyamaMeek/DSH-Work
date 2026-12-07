@@ -755,7 +755,29 @@
   - `tools/sangfor_probe.py` (+3 / -2)
   - `docs/CHANGELOG.md`
 
+- **Git 提交**：`7ab3403 feat(tools): 抢占认证前放行窗口并测量时长`
+---
+
+## [2026-12-07 11:27] 一体化重连与窗口抢占脚本
+
+- **需求/问题描述**：
+  > 需要一条命令同时完成连网与抢窗口，避免手动掐时机
+
+- **实际实现的功能与改动**：
+  - [无线识别]：从 `networksetup -listallhardwareports` 取 Wi-Fi 接口，读当前 SSID
+  - [自动重连]：`--cycle` 关闭无线 2 秒后重新打开，随后每 0.15 秒轮询接口地址
+  - [立即建隧道]：地址出现后立刻以 `ssh -N -D` 拉起动态转发，参数含 `ServerAliveInterval=5`、`ConnectTimeout=4`、服务器用 IP 直连避免 DNS 等待
+  - [隧道验证]：内置最小 SOCKS5 客户端，经 1080 连 `1.1.1.1:443`，握手成功才算接通
+  - [窗口探测]：`--probe host:port` 在地址就绪瞬间记录目标是否可达
+  - [测试/验证]：`py_compile` 通过，`--help` 输出正常；未在认证网络实测
+
+- **涉及文件**：
+  - `tools/portal_auto.py` (+186)
+  - `tools/net_window_grab.py` (+8 / -5)
+  - `docs/CHANGELOG.md`
+
 - **Git 提交**：待提交
+
 
 
 
