@@ -691,5 +691,5 @@
   - `.gitignore` (+4)
   - `docs/CHANGELOG.md`
 
-- **Git 提交**：待提交
+- **Git 提交**：`0d15897 feat(tools): 新增深信服认证网关探测脚本`
 
