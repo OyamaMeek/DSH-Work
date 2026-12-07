@@ -21,6 +21,10 @@ import sys
 import time
 
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+REPORT_DIR = os.path.join(BASE_DIR, "sangfor_reports")
+
+
 def stamp() -> str:
     return time.strftime("%H:%M:%S")
 
@@ -95,6 +99,10 @@ def trigger(args, ip: str):
     if args.no_tunnel:
         return None
 
+    if not re.match(r"^\d+\.\d+\.\d+\.\d+$", args.vps):
+        print(f"  服务器地址 {args.vps} 不是 IPv4，先替换成真实地址")
+        return None
+
     cmd = [
         "ssh", "-N", "-D", str(args.socks),
         "-p", str(args.ssh_port),
@@ -146,8 +154,8 @@ def main(argv=None) -> int:
     parser.add_argument("--only-cidr", default="", help="仅在这些网段触发，逗号分隔")
     parser.add_argument("--interval", type=float, default=0.3, help="地址轮询间隔")
     parser.add_argument("--daemon", action="store_true", help="转到后台运行")
-    parser.add_argument("--log", default="tools/sangfor_reports/portal.log")
-    parser.add_argument("--pid", default="tools/sangfor_reports/portal.pid")
+    parser.add_argument("--log", default=os.path.join(REPORT_DIR, "portal.log"))
+    parser.add_argument("--pid", default=os.path.join(REPORT_DIR, "portal.pid"))
     parser.add_argument("--probe", default="", help="触发时额外探测的 host:port")
     parser.add_argument("--no-tunnel", action="store_true", help="只报告触发，不建隧道")
     args = parser.parse_args(argv)

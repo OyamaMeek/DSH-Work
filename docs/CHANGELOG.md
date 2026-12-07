@@ -798,7 +798,27 @@
   - `tools/portal_auto.py` (+204 / -186)
   - `docs/CHANGELOG.md`
 
+- **Git 提交**：`d60c14e refactor(tools): 改为常驻监听并按网段触发`
+---
+
+## [2026-12-07 11:35] 修正日志路径与占位地址校验
+
+- **需求/问题描述**：
+  > 后台启动后找不到日志，且命令里保留着 `VPS_IP` 占位符仍在尝试建隧道
+
+- **实际实现的功能与改动**：
+  - [日志路径]：默认日志与 PID 改为基于脚本所在目录的绝对路径，在 `tools` 目录内运行不再生成 `tools/tools/sangfor_reports`
+  - [地址校验]：`--vps` 不是 IPv4 字面量时直接提示替换，不再拉起注定失败的 SSH
+  - [测试/验证]：
+    - `py_compile` 通过
+    - `--vps VPS_IP` 在地址变化时输出 `服务器地址 VPS_IP 不是 IPv4，先替换成真实地址`
+
+- **涉及文件**：
+  - `tools/portal_auto.py` (+9 / -3)
+  - `docs/CHANGELOG.md`
+
 - **Git 提交**：待提交
+
 
 
 
