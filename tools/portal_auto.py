@@ -86,7 +86,13 @@ def socks_check(port: int, target: str, timeout: float = 8.0) -> bool:
 
 
 def trigger(args, ip: str):
-    print(f"[{stamp()}] 命中网段，地址 {ip}")
+    print(f"[{stamp()}] ======== 进入目标网段 {ip} ========")
+    if args.beep:
+        subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if args.on_hit:
+        print(f"  执行: {args.on_hit}")
+        subprocess.Popen(args.on_hit, shell=True)
     if args.probe:
         host, _, port_text = args.probe.rpartition(":")
         try:
@@ -97,6 +103,9 @@ def trigger(args, ip: str):
             print(f"  窗口探测 {args.probe}: 不通")
 
     if args.no_tunnel:
+        return None
+
+    if not args.vps:
         return None
 
     if not re.match(r"^\d+\.\d+\.\d+\.\d+$", args.vps):
@@ -146,7 +155,7 @@ def daemonize(log_path: str, pid_path: str) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="监听链路并在目标网段出现时拉起隧道")
-    parser.add_argument("--vps", required=True, help="服务器 IP，直连避免 DNS 等待")
+    parser.add_argument("--vps", default="", help="服务器 IPv4，需要自动建隧道时填写")
     parser.add_argument("--user", default="root")
     parser.add_argument("--ssh-port", type=int, default=22)
     parser.add_argument("--socks", type=int, default=1080)
@@ -158,6 +167,8 @@ def main(argv=None) -> int:
     parser.add_argument("--pid", default=os.path.join(REPORT_DIR, "portal.pid"))
     parser.add_argument("--probe", default="", help="触发时额外探测的 host:port")
     parser.add_argument("--no-tunnel", action="store_true", help="只报告触发，不建隧道")
+    parser.add_argument("--on-hit", default="", help="进入目标网段时执行的命令")
+    parser.add_argument("--beep", action="store_true", help="触发时播放提示音")
     args = parser.parse_args(argv)
 
     try:
@@ -170,6 +181,10 @@ def main(argv=None) -> int:
         part = part.strip()
         if part:
             nets.append(ipaddress.ip_network(part, strict=False))
+
+    if not args.vps and not args.no_tunnel and not args.on_hit:
+        print("需要 --vps 自动建隧道，或用 --no-tunnel 只监听，或用 --on-hit 自定义动作")
+        return 2
 
     if args.daemon:
         daemonize(args.log, args.pid)
