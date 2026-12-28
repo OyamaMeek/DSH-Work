@@ -879,7 +879,7 @@
   - `tools/srun_pw_enum.py` (+303)
   - `docs/CHANGELOG.md`
 
-- **Git 提交**：待提交
+- **Git 提交**：`1b906b3 feat(tools): 新增深澜 srun_portal 密码候选验证脚本`
 
 
 
