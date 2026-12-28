@@ -862,6 +862,25 @@
 
 - **Git 提交**：待提交
 
+---
+
+## [2026-12-28 09:15] 深澜 srun_portal 密码候选验证脚本
+
+- **需求/问题描述**：
+  > 如何把这个账号的密码枚举出来 → 这个密码很特殊 不是符合规则的 → 我应该运行哪个脚本
+
+- **实际实现的功能与改动**：
+  - [协议实现]：复现深澜 srun_portal 登录流程：`get_challenge` 取 token，`hmd5` 支持 `HMAC-MD5(token, password)` 与 `md5(password+token)` 两种变体，`info` 用自定义字母表 base64 包裹 XXTEA 加密，`chksum` 用 SHA1 拼接生成
+  - [三种模式]：`decrypt` 用 token 解开 `{SRBX1}` 的 info 字段输出明文 JSON；`offline` 用已有 token 与 hmd5 在本地校验候选字典；`online` 单线程带间隔逐条向门户提交候选，遇到锁定、验证码等非密码错误响应立即停止
+  - [默认参数]：host `10.8.8.8`、user `40384`、ip `10.143.68.126`、ac_id `5`，支持覆盖请求方法、路径与算法
+  - [测试/验证]：`py_compile` 通过；XXTEA 密文与 zju-autologin 参考实现一致；decrypt 往返、offline 的 hmac 与 concat 两种算法命中测试通过；online 对无服务端口正常输出连接失败
+
+- **涉及文件**：
+  - `tools/srun_pw_enum.py` (+303)
+  - `docs/CHANGELOG.md`
+
+- **Git 提交**：待提交
+
 
 
 
